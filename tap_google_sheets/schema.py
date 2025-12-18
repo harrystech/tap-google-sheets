@@ -136,16 +136,19 @@ def get_sheet_schema_columns(sheet):
                 col_properties = {'type': ['null', 'boolean', 'string']}
                 column_gs_type = 'boolValue'
             elif column_effective_value_type == 'numberValue':
+                # Google Sheets can return date-time/date values in various formats.
+                # We are unable to determine the format so it's best to leave it as a string.
+                # We should handle this by setting the format in the stream's ingestion.yaml file.
                 if column_number_format_type == 'DATE_TIME':
                     col_properties = {
                         'type': ['null', 'string'],
-                        'format': 'date-time'
+                        'description': 'TODO: Add date-time format for column if possible.'
                     }
                     column_gs_type = 'numberType.DATE_TIME'
                 elif column_number_format_type == 'DATE':
                     col_properties = {
                         'type': ['null', 'string'],
-                        'format': 'date'
+                        'description': 'TODO: Add date format for column if possible.'
                     }
                     column_gs_type = 'numberType.DATE'
                 elif column_number_format_type == 'TIME':
