@@ -8,6 +8,7 @@ from singer import metadata, utils
 from tap_google_sheets.client import GoogleClient
 from tap_google_sheets.discover import discover
 from tap_google_sheets.sync import sync
+from tap_google_sheets.streams import get_sheet_id_filter
 
 LOGGER = singer.get_logger()
 
@@ -20,10 +21,10 @@ REQUIRED_CONFIG_KEYS = [
     'user_agent'
 ]
 
-def do_discover(client, spreadsheet_id):
+def do_discover(client, config):
 
     LOGGER.info('Starting discover')
-    catalog = discover(client, spreadsheet_id)
+    catalog = discover(client, config.get('spreadsheet_id'), sheet_id=get_sheet_id_filter(config))
     json.dump(catalog.to_dict(), sys.stdout, indent=2)
     LOGGER.info('Finished discover')
 
@@ -48,11 +49,14 @@ def main():
         spreadsheet_id = config.get('spreadsheet_id')
 
         if parsed_args.discover:
-            do_discover(client, spreadsheet_id)
+            do_discover(client, config)
         else:
             sync(client=client,
                  config=config,
-                 catalog=parsed_args.catalog or discover(client, spreadsheet_id),
+                 catalog=parsed_args.catalog or discover(
+                     client,
+                     spreadsheet_id,
+                     sheet_id=get_sheet_id_filter(config)),
                  state=state)
 
 if __name__ == '__main__':

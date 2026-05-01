@@ -75,6 +75,7 @@ The [**Google Sheets Setup & Authentication**](https://drive.google.com/open?id=
   - client_secret: authenticates your application
   - refresh_token: generates an access token to authorize your session
   - spreadsheet_id: unique identifier for each spreadsheet in Google Drive
+  - sheet_id: optional worksheet gid. When provided, discovery exposes the matching worksheet as stream `gid:<sheet_id>` and sync still calls the Google Sheets API by the worksheet title.
   - start_date: absolute minimum start date to check file modified
   - user_agent: tap-name and email address; identifies your application in the Remote API server logs
 
@@ -111,6 +112,7 @@ The [**Google Sheets Setup & Authentication**](https://drive.google.com/open?id=
         "client_secret": "YOUR_CLIENT_SECRET",
         "refresh_token": "YOUR_REFRESH_TOKEN",
         "spreadsheet_id": "YOUR_GOOGLE_SPREADSHEET_ID",
+        "sheet_id": "0",
         "start_date": "2019-01-01T00:00:00Z",
         "user_agent": "tap-google-sheets <api_user_email@example.com>",
         "request_timeout": 300
