@@ -19,3 +19,6 @@ tap_google_sheets/.vscode/settings.json
 *.ipynb
 .DS_Store
 tap_target_commands.sh
+
+.idea
+.env

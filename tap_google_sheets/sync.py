@@ -1,5 +1,5 @@
 import singer
-from tap_google_sheets.streams import STREAMS, SheetsLoadData, write_bookmark, strftime
+from tap_google_sheets.streams import STREAMS, SheetsLoadData, get_sheet_id_filter, write_bookmark, strftime
 
 LOGGER = singer.get_logger()
 
@@ -26,11 +26,13 @@ def sync(client, config, catalog, state):
         LOGGER.info("No stream is selected.")
         return
 
+    sheet_id = get_sheet_id_filter(config)
+
     # loop through main streams
     for stream_name, stream_obj in STREAMS.items():
 
         # get the stream object
-        stream_obj = stream_obj(client, config.get("spreadsheet_id"), config.get("start_date"))
+        stream_obj = stream_obj(client, config.get("spreadsheet_id"), config.get("start_date"), sheet_id=sheet_id)
 
         # to sync the sheet's data, we need to get "spreadsheet_metadata"
         if stream_name == "spreadsheet_metadata":
@@ -44,7 +46,12 @@ def sync(client, config, catalog, state):
             # get sheets from the metadata
             sheets = spreadsheet_metadata.get("sheets")
             # class to load sheet's data
-            sheets_load_data = SheetsLoadData(client, config.get("spreadsheet_id"), config.get("start_date"), config.get('batch_rows'))
+            sheets_load_data = SheetsLoadData(
+                client,
+                config.get("spreadsheet_id"),
+                config.get("start_date"),
+                config.get('batch_rows'),
+                sheet_id=sheet_id)
 
             # perform sheet's sync and get sheet's metadata and sheet loaded records for "sheet_metadata" and "sheets_loaded" streams
             sheet_metadata_records, sheets_loaded_records = sheets_load_data.load_data(catalog=catalog,

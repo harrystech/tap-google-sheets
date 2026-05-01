@@ -15,6 +15,28 @@ import tap_google_sheets.transform as internal_transform
 import tap_google_sheets.schema as schema
 
 LOGGER = singer.get_logger()
+GID_STREAM_PREFIX = 'gid:'
+
+
+def get_sheet_id_filter(config):
+    sheet_id = config.get('sheet_id') or os.environ.get('GOOGLE_SHEET_GID')
+    if sheet_id in (None, ''):
+        return None
+    return str(sheet_id)
+
+
+def sheet_matches_filter(sheet, sheet_id_filter):
+    if sheet_id_filter is None:
+        return True
+    sheet_id = sheet.get('properties', {}).get('sheetId')
+    return str(sheet_id) == str(sheet_id_filter)
+
+
+def get_sheet_stream_name(sheet, sheet_id_filter=None):
+    if sheet_id_filter is not None:
+        sheet_id = sheet.get('properties', {}).get('sheetId')
+        return '{}{}'.format(GID_STREAM_PREFIX, sheet_id)
+    return sheet.get('properties', {}).get('title')
 
 def update_currently_syncing(state, stream_name):
     """
@@ -126,11 +148,12 @@ class GoogleSheets:
     params = None
     state = None
 
-    def __init__(self, client, spreadsheet_id, start_date=None, batch_rows=200):
+    def __init__(self, client, spreadsheet_id, start_date=None, batch_rows=200, sheet_id=None):
         self.client = client
         self.config_start_date = start_date
         self.spreadsheet_id = spreadsheet_id
         self.batch_rows = batch_rows
+        self.sheet_id = str(sheet_id) if sheet_id not in (None, '') else None
 
     def get_path(self, sheet_title_encoded=""):
         """
@@ -315,13 +338,15 @@ class SpreadSheetMetadata(GoogleSheets):
         if sheets:
             # Loop thru each worksheet in spreadsheet
             for sheet in sheets:
+                if not sheet_matches_filter(sheet, self.sheet_id):
+                    continue
                 # GET sheet_json_schema for each worksheet (from function above)
                 sheet_json_schema, columns = schema.get_sheet_metadata(sheet, self.spreadsheet_id, self.client)
 
                 # SKIP empty sheets (where sheet_json_schema and columns are None)
                 if sheet_json_schema and columns:
-                    sheet_title = sheet.get('properties', {}).get('title')
-                    schemas[sheet_title] = sheet_json_schema
+                    sheet_stream_name = get_sheet_stream_name(sheet, self.sheet_id)
+                    schemas[sheet_stream_name] = sheet_json_schema
                     sheet_mdata = metadata.new()
                     sheet_mdata = metadata.get_standard_metadata(
                         schema=sheet_json_schema,
@@ -337,7 +362,7 @@ class SpreadSheetMetadata(GoogleSheets):
                             mdata = metadata.to_map(sheet_mdata)
                             sheet_mdata = metadata.write(mdata, ('properties', column.get('columnName')), 'inclusion', 'unsupported')
                             sheet_mdata = metadata.to_list(mdata)
-                    field_metadata[sheet_title] = sheet_mdata
+                    field_metadata[sheet_stream_name] = sheet_mdata
 
         return schemas, field_metadata
 
@@ -462,8 +487,11 @@ class SheetsLoadData(GoogleSheets):
         if sheets:
             # Loop through sheets (worksheet tabs) in spreadsheet
             for sheet in sheets:
+                if not sheet_matches_filter(sheet, self.sheet_id):
+                    continue
                 sheet_title = sheet.get('properties', {}).get('title')
                 sheet_id = sheet.get('properties', {}).get('sheetId')
+                sheet_stream_name = get_sheet_stream_name(sheet, self.sheet_id)
 
                 # GET sheet_metadata and columns
                 sheet_schema, columns = schema.get_sheet_metadata(sheet, self.spreadsheet_id, self.client)
@@ -480,26 +508,26 @@ class SheetsLoadData(GoogleSheets):
 
                     # SHEET_DATA
                     # Should this worksheet tab be synced?
-                    if sheet_title in selected_streams:
-                        LOGGER.info('STARTED Syncing Sheet {}'.format(sheet_title))
-                        update_currently_syncing(self.state, sheet_title)
-                        selected_fields = get_selected_fields(catalog, sheet_title) # --------------------
-                        LOGGER.info('Stream: {}, selected_fields: {}'.format(sheet_title, selected_fields))
-                        write_schema(catalog, sheet_title)
+                    if sheet_stream_name in selected_streams:
+                        LOGGER.info('STARTED Syncing Sheet {}'.format(sheet_stream_name))
+                        update_currently_syncing(self.state, sheet_stream_name)
+                        selected_fields = get_selected_fields(catalog, sheet_stream_name) # --------------------
+                        LOGGER.info('Stream: {}, selected_fields: {}'.format(sheet_stream_name, selected_fields))
+                        write_schema(catalog, sheet_stream_name)
 
                         # Emit a Singer ACTIVATE_VERSION message before initial sync (but not subsequent syncs)
                         # everytime after each sheet sync is complete.
                         # This forces hard deletes on the data downstream if fewer records are sent.
                         # https://github.com/singer-io/singer-python/blob/master/singer/messages.py#L137
-                        last_integer = int(get_bookmark(self.state, sheet_title, 0))
+                        last_integer = int(get_bookmark(self.state, sheet_stream_name, 0))
                         activate_version = int(time.time() * 1000)
                         activate_version_message = singer.ActivateVersionMessage(
-                                stream=sheet_title,
+                                stream=sheet_stream_name,
                                 version=activate_version)
                         if last_integer == 0:
                             # initial load, send activate_version before AND after data sync
                             singer.write_message(activate_version_message)
-                            LOGGER.info('INITIAL SYNC, Stream: {}, Activate Version: {}'.format(sheet_title, activate_version))
+                            LOGGER.info('INITIAL SYNC, Stream: {}, Activate Version: {}'.format(sheet_stream_name, activate_version))
 
                         # Determine max range of columns and rows for "paging" through the data
                         sheet_last_col_index = 1
@@ -568,7 +596,7 @@ class SheetsLoadData(GoogleSheets):
                             # Process records, send batch of records to target
                             record_count = self.process_records(
                                 catalog=catalog,
-                                stream_name=sheet_title,
+                                stream_name=sheet_stream_name,
                                 records=sheet_data_transformed,
                                 time_extracted=spreadsheet_time_extracted,
                                 version=activate_version)
@@ -584,10 +612,10 @@ class SheetsLoadData(GoogleSheets):
 
                         # End of Stream: Send Activate Version and update State
                         singer.write_message(activate_version_message)
-                        write_bookmark(self.state, sheet_title, activate_version)
-                        LOGGER.info('COMPLETE SYNC, Stream: {}, Activate Version: {}'.format(sheet_title, activate_version))
+                        write_bookmark(self.state, sheet_stream_name, activate_version)
+                        LOGGER.info('COMPLETE SYNC, Stream: {}, Activate Version: {}'.format(sheet_stream_name, activate_version))
                         LOGGER.info('FINISHED Syncing Sheet {}, Total Rows: {}'.format(
-                            sheet_title, row_num - 2)) # subtract 1 for header row
+                            sheet_stream_name, row_num - 2)) # subtract 1 for header row
                         update_currently_syncing(self.state, None)
 
                         # SHEETS_LOADED
